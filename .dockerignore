@@ -1,0 +1,16 @@
+.git
+.venv
+venv
+__pycache__
+*.pyc
+.pytest_cache
+.env
+backend/.env
+backend/aegis.db
+backend/aegis.db-wal
+backend/aegis.db-shm
+backend/agent_tokens.json
+docs/benchmark-results.json
+node_modules
+submission
+*.pptx

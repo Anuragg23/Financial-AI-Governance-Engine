@@ -1,0 +1,44 @@
+# Render blueprint for Aegis. Backend + console on one web service, Postgres on
+# Supabase (set AEGIS_DATABASE_URL to the Supabase session-pooler connection
+# string). The web service alone is a complete deployment: with no external agent
+# workers, the journey engine's inline executor runs each stage in-process,
+# through the same real gateway and the same Postgres.
+#
+# To run the agents as their own real processes in the cloud, uncomment the
+# worker service. Each worker needs its agent's bearer token in AEGIS_AGENT_TOKEN
+# (issue one with POST /admin/agents/{id}/rotate as an agent_owner) and, to make
+# them reason with Claude, ANTHROPIC_API_KEY.
+services:
+  - type: web
+    name: aegis
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /healthz
+    plan: free
+    envVars:
+      - key: AEGIS_ENV
+        value: prod
+      - key: AEGIS_SECRET
+        generateValue: true          # a strong pepper, generated once and kept
+      - key: AEGIS_DATABASE_URL
+        sync: false                  # paste the Supabase Postgres connection string
+      - key: AEGIS_BASE_URL
+        sync: false                  # the public URL Render assigns this service
+      - key: AEGIS_FX_LIVE
+        value: "0"
+      - key: AEGIS_DEMO_MODE
+        value: "0"
+
+  # - type: worker
+  #   name: aegis-servicing-agent
+  #   runtime: docker
+  #   dockerfilePath: ./Dockerfile
+  #   plan: free
+  #   dockerCommand: python agents/worker.py servicing-agent
+  #   envVars:
+  #     - key: AEGIS_BASE_URL
+  #       sync: false                # the aegis web service URL
+  #     - key: AEGIS_AGENT_TOKEN
+  #       sync: false                # token from POST /admin/agents/servicing-agent/rotate
+  #     - key: ANTHROPIC_API_KEY
+  #       sync: false                # optional: makes the agent reason with Claude

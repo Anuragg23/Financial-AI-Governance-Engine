@@ -1,0 +1,12 @@
+{
+  "name": "aegis-deck",
+  "private": true,
+  "type": "module",
+  "description": "Builds the 3-slide Aegis deck. npm install && node deck-3slide.mjs",
+  "scripts": {
+    "deck": "node deck-3slide.mjs"
+  },
+  "dependencies": {
+    "pptxgenjs": "^4.0.1"
+  }
+}

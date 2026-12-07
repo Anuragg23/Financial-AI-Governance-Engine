@@ -1,0 +1,17 @@
+__pycache__/
+*.pyc
+.env
+backend/.env
+backend/aegis.db
+backend/aegis.db-shm
+backend/aegis.db-wal
+backend/agent_tokens.json
+backend/agent_keys.json
+.venv/
+venv/
+.pytest_cache/
+docs/benchmark-results.json
+~$*
+*.tmp
+node_modules/
+submission/package-lock.json

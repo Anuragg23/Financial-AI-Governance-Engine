@@ -1,0 +1,817 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Aegis · Governance Control Plane</title>
+  <link rel="icon" href="/logo.png" />
+  <!-- Set the theme before anything paints, so there is no flash of the wrong
+       theme on load. Defaults to the OS preference until the operator picks
+       one explicitly, then that choice sticks (localStorage). -->
+  <script>
+    (function () {
+      try {
+        var saved = localStorage.getItem("aegis-theme");
+        var theme = saved || (matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark");
+        document.documentElement.setAttribute("data-theme", theme);
+      } catch (e) { document.documentElement.setAttribute("data-theme", "dark"); }
+    })();
+  </script>
+  <!-- Everything is vendored locally. Venue wifi always fails, and a console
+       that loses its stylesheet mid-demo is a console that lost the demo. -->
+  <script src="/vendor/tailwind.js"></script>
+  <script src="/vendor/chart.umd.min.js"></script>
+  <link href="/vendor/fonts/fonts.css" rel="stylesheet">
+  <style>
+    /* American Express palette. The accent is Amex Bright Blue #006FCF, and the
+       neutral ramp is hue-anchored to Amex Deep Blue #00175A rather than to a
+       warm gray, so the surfaces read as the same family as the accent instead
+       of as a gray console someone painted one blue button onto. Saturation
+       stays low: this is still an industrial control room, and the brand is the
+       hue of the room, not a decoration in it. */
+    :root {
+      color-scheme: dark;
+      --bg:#070c17; --card:#0e1523; --card-2:#141d2e; --line:#1f2a3f;
+      --ink:#e6eaf2; --ink-2:#97a3b6; --ink-3:#76849b;
+      --accent:#006FCF; --accent-hover:#2A8FEB; --accent-ink:#ffffff;
+      --ok:#22c55e; --deny:#ef4444; --hold:#f59e0b;
+      --track:#233047; --scroll-thumb:#2f3e57;
+      --badge-allow-bg:#052e1b; --badge-allow-fg:#4ade80;
+      --badge-deny-bg:#3b0a0a; --badge-deny-fg:#f87171;
+      --badge-hold-bg:#3a2a06; --badge-hold-fg:#fbbf24;
+      --modal-overlay:rgba(3,7,16,.80); --row-tamper-bg:rgba(239,68,68,.13);
+      --error-bg:#3b0a0a; --error-fg:#f87171; --incident-line:#5b1a1a;
+      --chart-grid:#1a2334; --chart-tick:#76849b; --chart-tick-x:#97a3b6; --chart-legend:#97a3b6;
+    }
+    /* Light theme: same Amex-blue system, inverted. Kept as CSS custom
+       properties so nothing downstream needs to know which theme is active —
+       it just reads the variable. The accent darkens on hover here rather than
+       lightening, because it sits on white. */
+    :root[data-theme="light"] {
+      color-scheme: light;
+      --bg:#f2f5f9; --card:#ffffff; --card-2:#e8edf4; --line:#dae1ea;
+      --ink:#0f1724; --ink-2:#48566b; --ink-3:#616f85;
+      --accent:#006FCF; --accent-hover:#005AA8; --accent-ink:#ffffff;
+      --ok:#16a34a; --deny:#dc2626; --hold:#b45309;
+      --track:#dae1ea; --scroll-thumb:#c0cad8;
+      --badge-allow-bg:#dcfce7; --badge-allow-fg:#15803d;
+      --badge-deny-bg:#fee2e2; --badge-deny-fg:#b91c1c;
+      --badge-hold-bg:#fef3c7; --badge-hold-fg:#b45309;
+      --modal-overlay:rgba(0,23,90,.35); --row-tamper-bg:rgba(220,38,38,.10);
+      --error-bg:#fee2e2; --error-fg:#b91c1c; --incident-line:#fca5a5;
+      --chart-grid:#dfe5ee; --chart-tick:#616f85; --chart-tick-x:#48566b; --chart-legend:#48566b;
+    }
+    /* Static utility colors used in JS-rendered markup. Tailwind's runtime
+       injects its own stylesheet earlier in <head>, so equal-specificity
+       rules declared here win by DOM order; !important makes that certain
+       regardless of when Tailwind re-scans for new classes.
+       These are the slate scale, not zinc: zinc is a warm neutral and it went
+       muddy the moment the base moved to Amex blue. */
+    :root[data-theme="light"] .text-slate-300 { color:#1e293b !important; }
+    :root[data-theme="light"] .text-slate-400 { color:#334155 !important; }
+    :root[data-theme="light"] .text-slate-500 { color:#475569 !important; }
+    :root[data-theme="light"] .text-slate-600 { color:#64748b !important; }
+    :root[data-theme="light"] .bg-slate-500 { background-color:#94a3b8 !important; }
+    :root[data-theme="light"] .text-emerald-400 { color:var(--ok) !important; }
+    :root[data-theme="light"] .text-red-400 { color:var(--deny) !important; }
+    :root[data-theme="light"] .text-amber-400 { color:var(--hold) !important; }
+    :root[data-theme="light"] .bg-red-900 { background-color:#fee2e2 !important; }
+    :root[data-theme="light"] .text-red-300 { color:#b91c1c !important; }
+    :root[data-theme="light"] .bg-amber-950\/20 { background-color:#fffbeb !important; }
+    :root[data-theme="light"] .border-amber-800\/50 { border-color:#fcd34d !important; }
+    :root[data-theme="light"] .bg-red-950\/20 { background-color:#fef2f2 !important; }
+    :root[data-theme="light"] .border-red-800\/60 { border-color:#fca5a5 !important; }
+    :root[data-theme="light"] .border-red-900\/60 { border-color:#fecaca !important; }
+    html { font-size:17px; }
+    body { background:var(--bg); color:var(--ink); font-family:"Instrument Sans",ui-sans-serif,system-ui,sans-serif; }
+    /* Brand rule: a 3px Amex-blue edge across the top of the console. It is the
+       one piece of accent that is not attached to a control, and it earns the
+       exception by sitting outside the data entirely, where it can never be
+       mistaken for an outcome. */
+    .brand-rule { height:3px; background:var(--accent); }
+    .mono { font-family:"IBM Plex Mono",ui-monospace,SFMono-Regular,Menlo,monospace; font-variant-numeric:tabular-nums; }
+    .card { background:var(--card); border:1px solid var(--line); border-radius:12px; }
+    .card-title { font-size:.72rem; font-weight:600; letter-spacing:.09em; text-transform:uppercase; color:var(--ink-2); }
+    .kpi { font-variant-numeric:tabular-nums; letter-spacing:-.01em; }
+    .btn { border-radius:8px; font-weight:600; transition:background .12s ease, border-color .12s ease; }
+    .btn-accent { background:var(--accent); color:var(--accent-ink); }
+    .btn-accent:hover { background:var(--accent-hover); }
+    .btn-ghost { background:transparent; color:var(--ink-2); border:1px solid var(--line); }
+    .btn-ghost:hover { border-color:var(--ink-3); color:var(--ink); }
+    .btn:disabled { opacity:.45; cursor:not-allowed; }
+    .glow-red { box-shadow:0 0 0 2px var(--deny), 0 0 40px rgba(239,68,68,.45); }
+    .estop { background:radial-gradient(circle at 30% 30%,#ff6b6b,#b91c1c); }
+    .estop:active { transform:translateY(1px) scale(.99); }
+    .estop:focus-visible, .btn:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible {
+      outline:2px solid var(--accent); outline-offset:2px;
+    }
+    .feed-row { border-left:3px solid transparent; cursor:pointer; }
+    .feed-row:hover { background:var(--card-2); }
+    .o-ALLOW { border-color:var(--ok); } .o-DENY { border-color:var(--deny); } .o-HOLD { border-color:var(--hold); }
+    .badge-ALLOW { background:var(--badge-allow-bg); color:var(--badge-allow-fg); }
+    .badge-DENY { background:var(--badge-deny-bg); color:var(--badge-deny-fg); }
+    .badge-HOLD { background:var(--badge-hold-bg); color:var(--badge-hold-fg); }
+    .field { background:var(--bg); border:1px solid var(--line); border-radius:6px; }
+    .error-box { background:var(--error-bg); color:var(--error-fg); }
+    ::-webkit-scrollbar{width:8px;height:8px}
+    ::-webkit-scrollbar-thumb{background:var(--scroll-thumb);border-radius:8px}
+
+    /* Section nav. The console outgrew one scroll: an operator hunting for the
+       audit log should not scroll past the fleet to reach it. Tabs are
+       monochrome by system rule (the accent is reserved for the brand shield,
+       spend bars and primary buttons), so the active tab is carried by weight,
+       ink level and a rule, never by color. */
+    .nav-tab {
+      position:relative; padding:.8rem 0; font-size:.9rem; font-weight:500;
+      color:var(--ink-3); background:none; border:0; border-bottom:2px solid transparent;
+      cursor:pointer; transition:color .12s ease, border-color .12s ease;
+    }
+    .nav-tab:hover { color:var(--ink-2); }
+    .nav-tab[aria-current="page"] { color:var(--ink); font-weight:600; border-bottom-color:var(--ink); }
+    .nav-tab:focus-visible { outline:2px solid var(--accent); outline-offset:3px; border-radius:4px; }
+    /* Open-incident count. Colorless on purpose: a count is a fact, and the
+       incident panel itself carries the outcome palette. */
+    .nav-badge {
+      display:inline-block; margin-left:.45rem; padding:0 .38rem; min-width:1.15rem;
+      border-radius:999px; background:var(--card-2); border:1px solid var(--line);
+      color:var(--ink-2); font-size:.68rem; font-weight:600; line-height:1.15rem;
+      text-align:center; font-family:"IBM Plex Mono",ui-monospace,monospace;
+      font-variant-numeric:tabular-nums;
+    }
+
+    /* A selected console preference. Weight and ink level only, for the same
+       reason the nav tabs are monochrome. */
+    .pref-on { border-color:var(--ink-2) !important; color:var(--ink) !important; font-weight:600; }
+
+    /* Theme toggle: an icon button that swaps its sun/moon glyph. Kept
+       monochrome (currentColor) so it never introduces a second accent. */
+    #themeToggle, #notifBell { width:2.5rem; height:2.5rem; padding:0; display:flex; align-items:center; justify-content:center; }
+    #themeToggle svg, #notifBell svg { width:18px; height:18px; }
+
+    /* Live feed: fixed viewport height so the card stops growing with the feed,
+       and its own slim scrollbar so it reads as one scrollable panel rather
+       than part of the page. Height is capped for laptop screens (short
+       viewports) and Firefox gets the equivalent thin/colored treatment. */
+    #feed {
+      max-height:min(58vh, 460px);
+      scrollbar-width:thin;
+      scrollbar-color:var(--scroll-thumb) transparent;
+    }
+    #feed::-webkit-scrollbar { width:6px; }
+    #feed::-webkit-scrollbar-track { background:transparent; }
+    #feed::-webkit-scrollbar-thumb {
+      background:var(--scroll-thumb); border-radius:8px; border:1px solid var(--card);
+    }
+    #feed::-webkit-scrollbar-thumb:hover { background:var(--ink-3); }
+    .pulse-halt { animation:ph 1.1s ease-in-out infinite; }
+    @keyframes ph { 0%,100%{opacity:1} 50%{opacity:.55} }
+
+    /* Audit log: same capped, slim-scroll treatment. The header row stays
+       pinned while the body scrolls, since newest is already sorted first
+       (loadAudit orders descending by seq) and the header is how you keep
+       your place in the columns while paging through history. */
+    #auditScroll {
+      max-height:min(60vh, 520px);
+      scrollbar-width:thin;
+      scrollbar-color:var(--scroll-thumb) transparent;
+    }
+    #auditScroll::-webkit-scrollbar { width:6px; height:6px; }
+    #auditScroll::-webkit-scrollbar-track { background:transparent; }
+    #auditScroll::-webkit-scrollbar-thumb {
+      background:var(--scroll-thumb); border-radius:8px; border:1px solid var(--card);
+    }
+    #auditScroll::-webkit-scrollbar-thumb:hover { background:var(--ink-3); }
+    #auditScroll thead th { position:sticky; top:0; background:var(--card); z-index:1; }
+
+    /* A value that just changed gets one neutral pulse. Motion means an event,
+       and the event here is a real state change the poll just observed. Neutral
+       on purpose: color stays reserved for decision outcomes. */
+    @keyframes valtick { 0% { background:var(--line); } 100% { background:transparent; } }
+    .tick { animation:valtick .9s ease-out; border-radius:4px; }
+
+    /* Agent dependency / blast-radius graph (Fleet). Neutral by default —
+       color is earned, never decorative. Hovering an agent is a colorless
+       "what if" preview (weight only, same rule the governance-alert panel
+       already follows: a preview is not a decision). An actual revoke or
+       auto-quarantine is a real, live consequence and gets the one red the
+       console already uses for REVOKED and the Revoke button, pulsing
+       because a governance console only moves when something happened. */
+    .graph-node rect { fill:var(--card-2); stroke:var(--line); stroke-width:1;
+                       transition:stroke .15s ease, stroke-width .15s ease; }
+    .graph-node text { fill:var(--ink); font-family:"Instrument Sans",ui-sans-serif,system-ui,sans-serif; }
+    .graph-node .graph-node-sub { fill:var(--ink-3); }
+    .graph-node.downstream rect { fill:var(--card); }
+    .graph-node.downstream text { fill:var(--ink-2); }
+    .graph-node.clickable { cursor:pointer; }
+    .graph-node.clickable:focus-visible rect { outline:2px solid var(--accent); outline-offset:2px; }
+    .graph-node.preview rect { stroke:var(--ink-2); stroke-width:2; }
+    .graph-node.at-risk rect, .graph-node.revoked rect {
+      stroke:var(--deny); stroke-width:2; animation:gpulse 1.1s ease-in-out infinite;
+    }
+    .graph-edge { stroke:var(--ink-3); stroke-width:1.5; fill:none;
+                 transition:stroke .15s ease, stroke-width .15s ease; }
+    .graph-edge.delegation { stroke-dasharray:5 4; }
+    .graph-edge.provision { stroke-width:1; opacity:.55; }
+    .graph-edge.preview { stroke:var(--ink-2); stroke-width:2.5; opacity:1; }
+    .graph-edge.at-risk { stroke:var(--deny); stroke-width:2.5; opacity:1;
+                          animation:gpulse 1.1s ease-in-out infinite; }
+    .graph-arrow-neutral { fill:var(--ink-3); }
+    .graph-arrow-preview { fill:var(--ink-2); }
+    .graph-arrow-risk { fill:var(--deny); }
+    @keyframes gpulse { 0%,100% { stroke-opacity:1; } 50% { stroke-opacity:.4; } }
+    .drawer { position:fixed; top:0; right:0; height:100%; width:min(520px,92vw); z-index:60;
+              background:var(--card); border-left:1px solid var(--line); overflow-y:auto;
+              transform:translateX(100%); transition:transform .16s ease; }
+    .drawer.open { transform:translateX(0); }
+    /* The decision trace can be opened from inside the agent dossier (a row
+       under "Recent decisions"), never the other way round, so it always has
+       to land above the dossier rather than behind it. DOM order alone put it
+       underneath: #drawer is declared before #agentDrawer and both shared
+       z-index 60, so the later element won stacking ties regardless of which
+       one the operator actually opened last. */
+    #drawer.open { z-index:65; }
+    /* The agent card is the way into the dossier, so it has to read as one.
+       Border weight only: DESIGN.md keeps color for decision outcomes. The
+       `:root` prefix and `!important` are belt and braces from when the card's
+       border was an arbitrary hex with a light-theme override fighting it; the
+       border is a theme var now, so plain specificity would win, but the rule
+       is left explicit rather than re-tested on a demo-critical file. */
+    .agent-card { cursor:pointer; transition:border-color .12s ease; }
+    :root .agent-card:hover,
+    :root .agent-card:focus-visible { border-color:var(--ink-3) !important; }
+    .agent-card:focus-visible { outline:2px solid var(--ink-3); outline-offset:2px; }
+    .modal { position:fixed; inset:0; z-index:70; background:var(--modal-overlay);
+             display:flex; align-items:center; justify-content:center; }
+    .row-tamper { background:var(--row-tamper-bg); }
+    table.data td, table.data th { padding-top:.375rem; padding-bottom:.375rem; }
+  </style>
+</head>
+<body class="min-h-screen">
+
+  <div class="brand-rule"></div>
+
+  <!-- Sign in. Every surface behind this is role-gated on the server as well. -->
+  <div id="loginOverlay" class="modal">
+    <div class="card p-8 w-[440px]">
+      <div class="flex items-center gap-3 mb-6">
+        <img src="/logo.png" width="26" height="30" alt="" aria-hidden="true" style="object-fit:contain" />
+        <div>
+          <h1 class="text-xl font-bold tracking-tight leading-none">Welcome to Aegis</h1>
+          <p class="text-xs mt-1" style="color:var(--ink-2)">Governance Control Plane for Financial Agent Fleets</p>
+        </div>
+      </div>
+      <form id="loginForm" class="space-y-4">
+        <label class="block text-sm font-medium">Profile
+          <select id="loginUser" class="field mt-2 w-full px-3 py-2.5 text-sm"></select>
+        </label>
+        <label class="block text-sm font-medium">Password
+          <input id="loginPass" type="password" autocomplete="current-password"
+                 class="field mt-2 w-full px-3 py-2.5 mono text-sm" />
+        </label>
+        <div id="loginError" class="text-sm hidden" style="color:var(--deny)"></div>
+        <button type="submit" class="btn btn-accent w-full px-5 py-2.5 text-sm">Login</button>
+      </form>
+    </div>
+  </div>
+
+  <!-- Halt banner -->
+  <div id="haltBanner" class="hidden bg-red-600 text-white text-center py-2.5 font-semibold tracking-wide pulse-halt" role="alert">
+    <span id="haltBannerText">FLEET EMERGENCY-STOPPED: all agent actions are being denied</span>
+  </div>
+
+  <header class="border-b" style="border-color:var(--line)">
+    <div class="max-w-[1520px] mx-auto flex items-center justify-between px-8 py-5">
+      <div class="flex items-center gap-4">
+        <img src="/logo.png" width="30" height="34" alt="" aria-hidden="true" style="object-fit:contain" />
+        <div>
+          <h1 class="text-2xl font-bold tracking-tight leading-none">Aegis</h1>
+          <p class="text-sm mt-1" style="color:var(--ink-2)">Governance Control Plane for Financial Agent Fleets</p>
+        </div>
+        <span id="liveDot" class="ml-4 inline-flex items-center gap-2 text-sm" style="color:var(--ink-2)">
+          <span class="w-2 h-2 rounded-full bg-slate-500"></span><span id="liveTxt">connecting</span>
+        </span>
+      </div>
+      <div class="flex items-center gap-4">
+        <div class="text-right leading-tight">
+          <div id="whoName" class="text-sm font-semibold"></div>
+        </div>
+        <button id="logoutBtn" class="btn btn-ghost px-3 py-2 text-xs">Sign out</button>
+        <span id="haltLatency" class="text-sm mono" style="color:var(--ink-2)"></span>
+        <button id="resumeBtn" class="hidden btn px-5 py-2.5 bg-emerald-600 hover:bg-emerald-500 text-white text-sm rounded-lg">Resume fleet</button>
+        <button id="estopBtn" aria-label="Emergency stop the entire agent fleet"
+                class="estop text-white font-extrabold px-7 py-3.5 rounded-xl shadow-lg tracking-wider text-[15px]">
+          EMERGENCY STOP
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- Section nav. Each tab shows one view; the views are siblings in <main>
+       and only the current one is in the DOM flow. The hash keeps a view
+       linkable, so a demo can open straight onto the audit log. -->
+  <nav class="border-b" style="border-color:var(--line)" aria-label="Console sections">
+    <div class="max-w-[1520px] mx-auto px-8 flex items-center gap-8">
+      <button class="nav-tab" data-nav="overview" aria-current="page">Overview<span id="navIncidents" class="nav-badge hidden">0</span></button>
+      <button class="nav-tab" data-nav="fleet">Fleet</button>
+      <button class="nav-tab" data-nav="audit">Audit</button>
+      <button class="nav-tab" data-nav="reports">Reports</button>
+      <button class="nav-tab" data-nav="settings">Settings</button>
+      <div class="flex-1"></div>
+      <div class="flex items-center gap-3 py-2">
+        <div class="relative">
+          <button id="notifBell" class="btn btn-ghost relative" aria-label="Approval notifications" title="Approval notifications">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M6 8a6 6 0 0 1 12 0c0 3.6 1.1 5.6 1.8 6.6.3.4 0 1-.5 1H4.7c-.5 0-.8-.6-.5-1C4.9 13.6 6 11.6 6 8Z"/>
+              <path d="M10 19.5a2 2 0 0 0 4 0"/>
+            </svg>
+            <span id="notifDot" class="hidden absolute top-0.5 right-0.5 w-2.5 h-2.5 rounded-full bg-blue-500 border-2" style="border-color:var(--card)"></span>
+          </button>
+          <div id="notifPanel" class="hidden absolute right-0 w-80 card p-3 z-50" style="top:calc(100% + 8px)">
+            <div class="text-xs font-semibold mb-2" style="color:var(--ink-2)">Pending approvals</div>
+            <div id="notifList" class="space-y-1.5 max-h-72 overflow-y-auto"></div>
+          </div>
+        </div>
+        <button id="themeToggle" class="btn btn-ghost" aria-label="Switch between light and dark theme" title="Switch theme">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <g id="themeIconMoon"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></g>
+            <g id="themeIconSun" class="hidden">
+              <circle cx="12" cy="12" r="4"/>
+              <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/>
+            </g>
+          </svg>
+        </button>
+      </div>
+    </div>
+  </nav>
+
+  <!-- Error strip: a failed poll used to freeze the dashboard silently -->
+  <div id="errorStrip" class="hidden max-w-[1520px] mx-auto px-8 pt-4">
+    <div class="error-box rounded-lg px-4 py-2.5 text-sm">
+      <span id="errorStripText"></span>
+    </div>
+  </div>
+
+  <main class="max-w-[1520px] mx-auto px-8 py-8">
+
+  <!-- ============================ OVERVIEW =============================
+       Is the fleet safe right now: traffic, the four counts, anything on
+       fire, what is waiting on a human, and what is landing in the database
+       as it happens. -->
+  <div data-view="overview" class="grid grid-cols-12 gap-6">
+
+    <!-- Live traffic. Every decision below is a real agent acting through the
+         gateway; applications originate from the customer screen. -->
+    <section class="col-span-12">
+      <div class="card px-6 py-4 flex flex-wrap items-center gap-3">
+        <span class="card-title mr-2">Live traffic</span>
+        <div class="flex-1"></div>
+        <span id="demoNote" class="text-sm" style="color:var(--ink-2)"></span>
+        <select id="rogueAgentSelect" class="field px-3 py-2 text-sm mono"></select>
+        <button id="rogueBtn" class="btn px-4 py-2 text-sm text-white" style="background:var(--deny)">Make agent rogue</button>
+        <button id="startAppBtn" class="btn btn-ghost px-4 py-2 text-sm">Start an application</button>
+        <a href="/journey" target="_blank" rel="noopener"
+           class="btn btn-solid px-4 py-2 text-sm">Open customer screen</a>
+      </div>
+      <!-- Rehearsal only. Hidden unless the server runs with AEGIS_DEMO_MODE=1,
+           the offline/stage fallback that replays scripted traffic. -->
+      <div id="demoBar" class="card px-6 py-4 mt-3 flex flex-wrap items-center gap-3 hidden">
+        <span class="card-title mr-2" style="color:var(--accent)">Rehearsal (demo mode)</span>
+        <button data-scenario="fleet" class="scenarioBtn btn btn-ghost px-3 py-1.5 text-sm">Normal fleet</button>
+        <button data-scenario="journey_blocked" class="scenarioBtn btn btn-ghost px-3 py-1.5 text-sm">Downstream down</button>
+        <button data-scenario="injected" class="scenarioBtn btn btn-ghost px-3 py-1.5 text-sm">Injected agent</button>
+        <button data-scenario="overblocked" class="scenarioBtn btn btn-ghost px-3 py-1.5 text-sm">Over-blocked</button>
+        <button data-scenario="laundering" class="scenarioBtn btn btn-ghost px-3 py-1.5 text-sm">Risk laundering</button>
+        <button data-scenario="currency" class="scenarioBtn btn btn-ghost px-3 py-1.5 text-sm">Currency confusion</button>
+        <button data-scenario="benchmark" class="scenarioBtn btn btn-ghost px-3 py-1.5 text-sm">Benchmark</button>
+        <div class="flex-1"></div>
+        <button id="resetBtn" class="btn btn-ghost px-3 py-1.5 text-sm">Reset runtime</button>
+      </div>
+    </section>
+
+    <!-- KPI row -->
+    <section class="col-span-12 grid grid-cols-2 md:grid-cols-4 gap-6">
+      <div class="card p-6"><div class="card-title">Allowed</div><div id="kAllow" class="kpi mono text-5xl font-semibold mt-2 text-emerald-400">0</div></div>
+      <div class="card p-6"><div class="card-title">Denied</div><div id="kDeny" class="kpi mono text-5xl font-semibold mt-2 text-red-400">0</div></div>
+      <div class="card p-6"><div class="card-title">Held for approval</div><div id="kHold" class="kpi mono text-5xl font-semibold mt-2 text-amber-400">0</div></div>
+      <div class="card p-6">
+        <div class="card-title">Fleet spend today</div>
+        <div id="kFleet" class="kpi mono text-4xl font-semibold mt-2">$0</div>
+        <div class="w-full h-2 rounded mt-4" style="background:var(--card-2)"><div id="fleetBar" class="h-2 rounded" style="width:0%;background:var(--accent)"></div></div>
+        <div id="fleetCapTxt" class="text-xs mt-2" style="color:var(--ink-3)"></div>
+      </div>
+    </section>
+
+    <!-- Incidents: is anything on fire -->
+    <section id="incidentSection" class="col-span-12 hidden">
+      <div class="card p-6" style="border-color:var(--incident-line)">
+        <div class="flex items-baseline justify-between mb-5">
+          <h2 class="card-title" style="color:var(--deny)">Open incidents</h2>
+          <span class="text-xs" style="color:var(--ink-3)">a denial burst quarantines the agent automatically</span>
+        </div>
+        <div id="incidents" class="space-y-3 text-sm"></div>
+      </div>
+    </section>
+
+    <!-- Left column -->
+    <section class="col-span-12 lg:col-span-5 flex flex-col gap-6">
+      <div class="card p-6">
+        <div class="flex items-baseline justify-between mb-5">
+          <h2 class="card-title">Account balances</h2>
+        </div>
+        <div id="accounts" class="space-y-2 text-sm"></div>
+      </div>
+
+      <div class="card p-6">
+        <div class="flex items-baseline justify-between mb-5">
+          <h2 class="card-title">Intervention required</h2>
+        </div>
+        <div id="pending" class="space-y-3 text-sm"></div>
+      </div>
+    </section>
+
+    <!-- Right column -->
+    <section class="col-span-12 lg:col-span-7 flex flex-col gap-6">
+      <div class="card p-6 flex-1 flex flex-col" style="min-height:520px">
+        <div class="flex items-baseline justify-between mb-5">
+          <h2 class="card-title">Live action feed</h2>
+        </div>
+        <div id="feed" class="flex-1 overflow-y-auto space-y-1.5 pr-1 text-sm"></div>
+      </div>
+    </section>
+  </div><!-- /overview -->
+
+  <!-- ============================== FLEET ==============================
+       Who is acting, under whose key, and whether they are worth running. -->
+  <div data-view="fleet" class="grid grid-cols-12 gap-6 hidden">
+
+    <section class="col-span-12">
+      <div class="card p-6">
+        <div class="flex items-baseline justify-between mb-5">
+          <h2 class="card-title">Agent fleet and per-agent permissions</h2>
+          <span class="text-xs" style="color:var(--ink-3)">Select an agent for its dossier</span>
+        </div>
+        <div id="agents" class="grid sm:grid-cols-2 xl:grid-cols-3 gap-4"></div>
+      </div>
+    </section>
+
+    <!-- Agent dependency / blast-radius graph. The same prerequisite edges
+         journey.blast_radius already walks for the dossier's "Blast radius"
+         section, drawn once instead of only narrated. Neutral until an agent
+         is actually revoked or auto-quarantined, at which point the real
+         downstream reach and the applicants it stalls light up live. -->
+    <section class="col-span-12">
+      <div class="card p-6">
+        <div class="flex items-baseline justify-between mb-3">
+          <h2 class="card-title">Agent dependency and blast-radius graph</h2>
+          <span class="text-xs" style="color:var(--ink-3)">hover an agent to preview · revoke or quarantine to see it live</span>
+        </div>
+        <div class="overflow-x-auto">
+          <!-- The layout puts the outermost downstream cards at x 60 and 900,
+               and a 128-wide card centred there reaches -4 and 964, so a
+               0..960 box shaved a few pixels off both outer borders. Most
+               visible exactly when it matters: those borders go red and pulse
+               when fulfillment is revoked. Widened symmetrically instead of
+               moving the nodes, which would have cost the even 140px spacing
+               across the downstream row. -->
+          <svg id="depGraph" viewBox="-16 0 992 400" style="min-width:760px; width:100%; height:auto"></svg>
+        </div>
+        <div id="graphLegend" class="flex flex-wrap gap-x-5 gap-y-1.5 mt-3 text-xs" style="color:var(--ink-3)"></div>
+        <div id="graphStall" class="mt-4 hidden"></div>
+      </div>
+    </section>
+
+    <!-- Fleet economics. The console's other panels all answer "was this
+         action allowed". This one answers "is this agent worth running", and
+         it is the only place in the stack that can, because the PEP is the
+         only component that sees allowed and denied actions alike. -->
+    <section class="col-span-12 lg:col-span-5">
+      <div class="card p-6 h-full">
+        <div class="flex items-baseline justify-between mb-5">
+          <h2 class="card-title">Fleet economics</h2>
+          <span class="text-xs" style="color:var(--ink-3)">modeled unit values, measured counts</span>
+        </div>
+        <div id="econTotals" class="grid grid-cols-2 gap-4"></div>
+        <div id="econFlags" class="mt-5 space-y-3"></div>
+      </div>
+    </section>
+
+    <section class="col-span-12 lg:col-span-7">
+      <div class="card p-6 h-full">
+        <h2 class="card-title mb-5">Daily spend vs cap (per agent)</h2>
+        <canvas id="spendChart" height="150"></canvas>
+      </div>
+    </section>
+
+    <!-- The identity registry: every agent credential is a registered Ed25519
+         key, and revocation is cryptographic. A delegated key acts under the
+         delegator's policy, never a wider one of its own. -->
+    <section class="col-span-12">
+      <div class="card p-6">
+        <div class="flex items-baseline justify-between mb-5">
+          <h2 class="card-title">Registry</h2>
+          <span class="text-xs" style="color:var(--ink-3)">Ed25519 signing keys · RFC 9421 signed requests · hover a fingerprint for the full value</span>
+        </div>
+        <div class="overflow-x-auto">
+          <table class="data w-full text-[13px] mono">
+            <thead class="text-left" style="color:var(--ink-3)">
+              <tr>
+                <th class="pr-3 font-medium">agent</th><th class="pr-3 font-medium">key</th>
+                <th class="pr-3 font-medium">fingerprint</th><th class="pr-3 font-medium">issued</th>
+                <th class="pr-3 font-medium">status</th><th class="pr-3 font-medium">delegated by</th>
+                <th class="pr-3 font-medium">authority scope</th>
+              </tr>
+            </thead>
+            <tbody id="registryBody"></tbody>
+          </table>
+          <div id="registryEmpty" class="hidden py-6 text-center text-sm" style="color:var(--ink-3)">
+            No signing keys registered yet.
+          </div>
+        </div>
+      </div>
+    </section>
+  </div><!-- /fleet -->
+
+  <!-- ============================= REPORTS =============================
+       The fleet report. Every other panel answers "what happened"; this one
+       answers "what is about to happen": near-misses, decayed grants, drift,
+       never-bound controls, HITL health, concentration. Computed live from
+       the chain on every generation, never pre-written. -->
+  <div data-view="reports" class="grid grid-cols-12 gap-6 hidden">
+    <section class="col-span-12">
+      <div class="card p-6">
+        <div class="flex flex-wrap items-center justify-between gap-3 mb-2">
+          <h2 class="card-title">Fleet report</h2>
+          <div class="flex flex-wrap gap-3 items-center">
+            <button id="reportBtn" class="btn btn-accent px-4 py-2 text-sm">Generate report</button>
+            <button id="reportDownloadBtn" class="btn btn-ghost px-4 py-2 text-sm" disabled>Download JSON</button>
+          </div>
+        </div>
+        <p class="text-sm mb-4" style="color:var(--ink-3)">
+          Leading indicators computed live from the audit chain and the active policies.
+          Every line cites the sequence numbers behind it; click one for its control trace.
+        </p>
+        <div id="reportBody" class="space-y-7"></div>
+        <div id="reportEmpty" class="text-sm" style="color:var(--ink-3)">
+          Not generated yet. The report is computed from whatever just ran, at the moment you ask for it.
+        </div>
+      </div>
+    </section>
+  </div><!-- /reports -->
+
+  <!-- ============================== AUDIT ============================== -->
+  <div data-view="audit" class="grid grid-cols-12 gap-6 hidden">
+    <section class="col-span-12">
+      <div class="card p-6">
+        <div class="flex flex-wrap items-center justify-between gap-3 mb-5">
+          <h2 class="card-title">Tamper-evident audit log</h2>
+          <div class="flex flex-wrap gap-3 items-center">
+            <select id="auditFilter" class="field px-3 py-2 text-sm">
+              <option value="">All events</option>
+              <option value="decision">Agent decisions</option>
+              <option value="control">Operator control actions</option>
+              <option value="policy">Policy and config changes</option>
+              <option value="approval">Approvals</option>
+              <option value="auth">Sign in</option>
+              <option value="incident">Incidents</option>
+            </select>
+            <button id="verifyBtn" class="btn btn-accent px-4 py-2 text-sm">Verify integrity</button>
+            <button id="checkpointBtn" class="btn btn-ghost px-4 py-2 text-sm">Checkpoint chain</button>
+            <button id="exportJsonBtn" class="btn btn-ghost px-4 py-2 text-sm">Export JSON</button>
+            <button id="exportCsvBtn" class="btn btn-ghost px-4 py-2 text-sm">Export CSV</button>
+            <button id="tamperBtn" class="btn btn-ghost px-4 py-2 text-sm">Simulate tamper</button>
+            <button id="untamperBtn" class="btn btn-ghost px-4 py-2 text-sm">Clear tamper</button>
+          </div>
+        </div>
+        <div id="verifyResult" class="text-sm mb-3"></div>
+        <div id="auditScroll" class="overflow-x-auto overflow-y-auto">
+          <table class="data w-full text-[13px] mono">
+            <thead class="text-left" style="color:var(--ink-3)">
+              <tr>
+                <th class="pr-3 font-medium">#</th><th class="pr-3 font-medium">actor</th>
+                <th class="pr-3 font-medium">event</th><th class="pr-3 font-medium">subject</th>
+                <th class="pr-3 font-medium">action</th><th class="pr-3 font-medium">amt</th>
+                <th class="pr-3 font-medium">outcome</th><th class="pr-3 font-medium">hash</th>
+              </tr>
+            </thead>
+            <tbody id="auditBody"></tbody>
+          </table>
+          <div id="auditEmpty" class="hidden py-8 text-center text-sm" style="color:var(--ink-3)">
+            No audit records yet. Start an application, or open the customer screen, and every decision lands here.
+          </div>
+        </div>
+      </div>
+    </section>
+
+  </div><!-- /audit -->
+
+  <!-- ============================= SETTINGS ============================
+       Everything that changes how the fleet is governed rather than showing
+       what it did: the live caps, the per-agent policy source, and the
+       operator's own console preferences. -->
+  <div data-view="settings" class="grid grid-cols-12 gap-6 hidden">
+
+    <!-- Config + per-agent policy editor -->
+    <section class="col-span-12 lg:col-span-5">
+      <div class="card p-6 h-full">
+        <h2 class="card-title mb-5">Governance config</h2>
+        <div class="grid grid-cols-2 gap-5 items-end">
+          <label class="text-sm font-medium">Fleet daily cap ($)
+            <input id="cfgFleet" type="number" class="field mt-2 w-full px-3.5 py-2.5 mono text-sm" />
+          </label>
+          <label class="text-sm font-medium">Risk threshold (HOLD at or above)
+            <input id="cfgRisk" type="number" class="field mt-2 w-full px-3.5 py-2.5 mono text-sm" />
+          </label>
+          <label class="text-sm font-medium">Hold timeout (seconds)
+            <input id="cfgTtl" type="number" class="field mt-2 w-full px-3.5 py-2.5 mono text-sm" />
+          </label>
+          <label class="text-sm font-medium">Denials before quarantine
+            <input id="cfgBurst" type="number" class="field mt-2 w-full px-3.5 py-2.5 mono text-sm" />
+          </label>
+          <label class="text-sm font-medium flex items-center gap-2.5">
+            <input id="cfgHitl" type="checkbox" class="w-4 h-4 accent-[#006FCF]" /> Human-in-the-loop
+          </label>
+          <button id="cfgSave" class="btn btn-accent px-5 py-2.5 text-sm">Apply live</button>
+        </div>
+        <p class="text-sm mt-4" style="color:var(--ink-3)">Changes take effect on the next agent action, and the before and after values are written to the audit chain.</p>
+      </div>
+    </section>
+
+    <section class="col-span-12 lg:col-span-7">
+      <div class="card p-6 h-full">
+        <div class="flex items-center justify-between mb-5">
+          <h2 class="card-title">Per-agent policy editor</h2>
+          <div class="flex gap-3 items-center">
+            <select id="polAgent" class="field px-3 py-2 text-sm mono"></select>
+            <select id="polVersion" class="field px-3 py-2 text-sm mono"></select>
+          </div>
+        </div>
+        <textarea id="polBody" spellcheck="false"
+                  class="field w-full h-56 px-3.5 py-3 mono text-[12.5px] leading-relaxed"></textarea>
+        <div class="flex flex-wrap gap-3 mt-4 items-center">
+          <button id="polSimulate" class="btn btn-ghost px-4 py-2 text-sm">Simulate against last 7 days</button>
+          <button id="polSave" class="btn btn-accent px-4 py-2 text-sm">Save and activate</button>
+          <button id="polPropose" class="btn btn-ghost px-4 py-2 text-sm">Propose for approval</button>
+          <button id="polRollback" class="btn btn-ghost px-4 py-2 text-sm">Roll back to selected</button>
+        </div>
+        <div id="polResult" class="text-sm mt-4 leading-relaxed"></div>
+      </div>
+    </section>
+
+    <!-- Console preferences. Operator-local, never written to the chain: these
+         change what this browser shows, not how the fleet is governed. -->
+    <section class="col-span-12 lg:col-span-5">
+      <div class="card p-6 h-full">
+        <h2 class="card-title mb-5">Console preferences</h2>
+        <div class="space-y-5">
+          <div>
+            <div class="text-sm font-medium">Theme</div>
+            <div class="flex gap-2 mt-2">
+              <button data-theme-set="dark" class="themeSet btn btn-ghost px-4 py-2 text-sm">Dark</button>
+              <button data-theme-set="light" class="themeSet btn btn-ghost px-4 py-2 text-sm">Light</button>
+              <button data-theme-set="system" class="themeSet btn btn-ghost px-4 py-2 text-sm">Follow system</button>
+            </div>
+          </div>
+          <label class="block text-sm font-medium">Refresh interval
+            <select id="prefPoll" class="field mt-2 w-full px-3 py-2.5 text-sm mono">
+              <option value="1000">1s (live)</option>
+              <option value="2000">2s</option>
+              <option value="5000">5s</option>
+              <option value="0">Paused</option>
+            </select>
+          </label>
+          <label class="text-sm font-medium flex items-center gap-2.5">
+            <input id="prefLanding" type="checkbox" class="w-4 h-4 accent-[#006FCF]" />
+            Reopen on the last section I was viewing
+          </label>
+        </div>
+        <p class="text-sm mt-5" style="color:var(--ink-3)">
+          Stored in this browser only. Nothing here affects a policy decision.
+        </p>
+      </div>
+    </section>
+
+    <!-- Session. The authority this operator is actually holding, spelled out,
+         because every control in the console is gated on it server-side. -->
+    <section class="col-span-12 lg:col-span-7">
+      <div class="card p-6 h-full">
+        <div class="flex items-baseline justify-between mb-5">
+          <h2 class="card-title">Session and authority</h2>
+          <span class="text-xs" style="color:var(--ink-3)">the server re-checks every one of these on each call</span>
+        </div>
+        <div class="grid grid-cols-2 gap-5 text-sm">
+          <div>
+            <div class="text-xs" style="color:var(--ink-3)">Operator</div>
+            <div id="setName" class="mt-1 font-semibold"></div>
+          </div>
+          <div>
+            <div class="text-xs" style="color:var(--ink-3)">Role</div>
+            <div id="setRole" class="mt-1 mono"></div>
+          </div>
+        </div>
+        <div class="text-xs mt-5 mb-2" style="color:var(--ink-3)">Permissions granted</div>
+        <div id="setPerms" class="flex flex-wrap gap-2"></div>
+        <div class="mt-6">
+          <button id="setSignOut" class="btn btn-ghost px-4 py-2 text-sm">Sign out</button>
+        </div>
+      </div>
+    </section>
+  </div><!-- /settings -->
+  </main>
+
+  <!-- Decision drawer: the per-control trace, which existed on every decision
+       from day one and was rendered nowhere -->
+  <aside id="drawer" class="drawer" aria-hidden="true">
+    <div class="p-6">
+      <div class="flex items-start justify-between mb-5">
+        <div>
+          <h2 class="card-title">Decision trace</h2>
+          <div id="drawerTitle" class="text-lg font-semibold mt-1"></div>
+          <div id="drawerSub" class="text-sm mono mt-1" style="color:var(--ink-2)"></div>
+        </div>
+        <button id="drawerClose" class="btn btn-ghost px-3 py-1.5 text-sm" aria-label="Close decision trace">Close</button>
+      </div>
+      <div id="drawerChecks" class="space-y-2"></div>
+      <div id="drawerMeta" class="mt-6 text-xs mono leading-relaxed" style="color:var(--ink-3)"></div>
+    </div>
+  </aside>
+
+  <!-- Agent dossier: the console's only view onto an actor rather than a
+       decision. Authority, behaviour, economics and blast radius, every section
+       derived from the enforcement chain rather than declared anywhere. -->
+  <aside id="agentDrawer" class="drawer" aria-hidden="true">
+    <div class="p-6">
+      <div class="flex items-start justify-between mb-5">
+        <div>
+          <h2 class="card-title">Agent dossier</h2>
+          <div id="adTitle" class="text-lg font-semibold mt-1"></div>
+          <div id="adSub" class="text-sm mono mt-1" style="color:var(--ink-2)"></div>
+        </div>
+        <button id="adClose" class="btn btn-ghost px-3 py-1.5 text-sm" aria-label="Close agent dossier">Close</button>
+      </div>
+      <div id="adBody" class="space-y-7"></div>
+    </div>
+  </aside>
+
+  <!-- Confirmation for the most important control in the product -->
+  <div id="confirmModal" class="modal hidden">
+    <div class="card p-7 w-[480px]">
+      <h2 id="confirmTitle" class="text-lg font-semibold">Confirm</h2>
+      <p id="confirmBody" class="text-sm mt-2 leading-relaxed" style="color:var(--ink-2)"></p>
+      <label class="block text-sm font-medium mt-5">Reason (recorded in the audit chain)
+        <input id="confirmReason" class="field mt-2 w-full px-3.5 py-2.5 text-sm" />
+      </label>
+      <div class="flex justify-end gap-3 mt-6">
+        <button id="confirmCancel" class="btn btn-ghost px-4 py-2 text-sm">Cancel</button>
+        <button id="confirmOk" class="btn px-4 py-2 text-sm bg-red-700 hover:bg-red-600 text-white">Confirm</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Registering an agent mints a live bearer token and Ed25519 keypair. Both
+       are shown exactly once, here, and never stored by the server, so this
+       modal doubles as the only place an operator can ever retrieve them. -->
+  <div id="addAgentModal" class="modal hidden">
+    <div class="card p-7 w-[480px]">
+      <h2 class="text-lg font-semibold">Add agent</h2>
+      <p class="text-sm mt-2 leading-relaxed" style="color:var(--ink-2)">
+        Registers a new agent identity. It starts with no policy authored
+        (default-deny) until a risk officer writes one.
+      </p>
+
+      <div id="addAgentForm" class="mt-5 space-y-4">
+        <label class="block text-sm font-medium">Agent ID
+          <input id="addAgentId" class="field mt-2 w-full px-3.5 py-2.5 text-sm" placeholder="e.g. lending-agent" />
+        </label>
+        <label class="block text-sm font-medium">Name
+          <input id="addAgentName" class="field mt-2 w-full px-3.5 py-2.5 text-sm" placeholder="e.g. Lending Agent" />
+        </label>
+        <label class="block text-sm font-medium">Owner
+          <input id="addAgentOwner" class="field mt-2 w-full px-3.5 py-2.5 text-sm" placeholder="team or person accountable for it" />
+        </label>
+        <p id="addAgentError" class="text-sm hidden" style="color:var(--deny)"></p>
+        <div class="flex justify-end gap-3 mt-6">
+          <button id="addAgentCancel" class="btn btn-ghost px-4 py-2 text-sm">Cancel</button>
+          <button id="addAgentSubmit" class="btn px-4 py-2 text-sm bg-emerald-700 hover:bg-emerald-600 text-white">Register</button>
+        </div>
+      </div>
+
+      <div id="addAgentResult" class="mt-5 space-y-3 hidden">
+        <p class="text-sm" style="color:var(--ink-2)">
+          Shown once. Store these in the worker's environment now — the server keeps neither.
+        </p>
+        <label class="block text-xs font-medium" style="color:var(--ink-3)">Bearer token
+          <input id="addAgentToken" class="field mt-1 w-full px-3.5 py-2 text-xs mono" readonly />
+        </label>
+        <label class="block text-xs font-medium" style="color:var(--ink-3)">Ed25519 private key
+          <input id="addAgentPrivateKey" class="field mt-1 w-full px-3.5 py-2 text-xs mono" readonly />
+        </label>
+        <div class="flex justify-end gap-3 mt-6">
+          <button id="addAgentDone" class="btn btn-solid px-4 py-2 text-sm">Done</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="/app.js"></script>
+</body>
+</html>
