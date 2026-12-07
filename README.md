@@ -1,4 +1,4 @@
-# Aegis – Financial AI Governance Engine
+# Financial AI Governance Engine
 
 A policy-driven governance platform for autonomous financial agents, focused on secure transaction processing, financial consistency, and real-time risk management.
 
